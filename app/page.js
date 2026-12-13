@@ -93,7 +93,6 @@ function Add({ reload, say, done }) {
   const [existing, setExisting] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const scanner = useRef(null);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
 
   async function lookup(barcode, q) {
@@ -111,40 +110,30 @@ function Add({ reload, say, done }) {
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
+  const videoRef = useRef(null);
+  const stopCam = useRef(null);
   async function startScan() {
     setErr(''); setScanning(true);
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser blocks the camera (needs https and a modern browser).');
-      // wait until the #reader element has actually been rendered
-      for (let i = 0; i < 20 && !document.getElementById('reader'); i++) await new Promise((r) => setTimeout(r, 50));
-      const { Html5Qrcode, Html5QrcodeSupportedFormats: F } = await import('html5-qrcode');
-      const s = new Html5Qrcode('reader', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.QR_CODE], useBarCodeDetectorIfSupported: true, verbose: false });
-      scanner.current = s;
-      let handled = false;
-      await s.start({ facingMode: 'environment' }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) }, async (code) => {
-        if (handled) return; handled = true;
-        await s.stop().catch(() => {}); setScanning(false); lookup(code);
-      }, () => {});
+      for (let i = 0; i < 20 && !videoRef.current; i++) await new Promise((r) => setTimeout(r, 50));
+      const { startCamera } = await import('@/lib/scan');
+      stopCam.current = await startCamera(videoRef.current, (code) => { stopCam.current = null; setScanning(false); lookup(code); });
     } catch (e) {
       setScanning(false);
       const m = String(e?.message || e);
       setErr(/denied|permission|NotAllowed/i.test(m) ? 'Camera access was blocked - allow the camera for this site in the browser settings, or type the barcode below.' : `Scanner problem: ${m}. You can type the barcode or name below instead.`);
     }
   }
-  async function scanFromPhoto(file) {
-    const { Html5Qrcode } = await import('html5-qrcode');
-    const holder = document.createElement('div'); holder.id = 'tmp-reader'; holder.style.display = 'none'; document.body.appendChild(holder);
-    try { const s = new Html5Qrcode('tmp-reader', { verbose: false }); const code = await s.scanFile(file, false); s.clear(); return code; }
-    catch { return null; } finally { holder.remove(); }
-  }
-  useEffect(() => () => { scanner.current?.isScanning && scanner.current.stop().catch(() => {}); }, []);
+  function cancelScan() { stopCam.current?.(); stopCam.current = null; setScanning(false); }
+  useEffect(() => () => { stopCam.current?.(); }, []);
 
   async function onPhoto(e) {
     const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
     setBusy(true); setErr('');
     try {
       // 1) a clear barcode in the photo is the most reliable route
-      const code = await scanFromPhoto(file);
+      const { decodeFile } = await import('@/lib/scan'); const code = await decodeFile(file).catch(() => null);
       if (code) { await lookup(code); return; }
       // 2) otherwise read the label with AI
       const image = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(file); });
@@ -168,7 +157,10 @@ function Add({ reload, say, done }) {
 
   return (<>
     <h2>Add wine to stock</h2>
-    {scanning ? <><div id="reader" /><button className="ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => { scanner.current?.stop().catch(() => {}); setScanning(false); }}>Cancel</button></> :
+    {scanning ? <><div style={{ position: 'relative' }}><video ref={videoRef} style={{ width: '100%', borderRadius: 12, background: '#000' }} />
+        <div style={{ position: 'absolute', left: '8%', right: '8%', top: '35%', bottom: '35%', border: '2px solid #fff8', borderRadius: 8, pointerEvents: 'none' }} /></div>
+      <p className="mute">Hold the barcode flat in the frame, about 15-20 cm away. Tilt to avoid glare.</p>
+      <button className="ghost" style={{ width: '100%', marginTop: 4 }} onClick={cancelScan}>Cancel</button></> :
       <div className="row"><button onClick={startScan}>Scan barcode</button>
         <label style={{ flex: 1 }}><input type="file" accept="image/*" capture="environment" onChange={onPhoto} style={{ display: 'none' }} />
           <span className="ghost" style={{ display: 'block', textAlign: 'center', padding: 12, border: '1px solid var(--line)', borderRadius: 10, fontWeight: 600 }}>Photo of label</span></label></div>}
