@@ -106,10 +106,12 @@ function Add({ reload, say, done }) {
       setHits(r.hits || []);
       setF((x) => ({ ...x, barcode: barcode || x.barcode, name: r.name || x.name,
         reference_price: r.reference?.price ?? x.reference_price, reference_source: r.reference ? `${r.reference.shop}${r.reference.onSale ? ' (sale price!)' : ''}` : x.reference_source }));
+      setShops(r.shops || []);
       if (!r.reference) setErr(r.note || 'No shop price found - type one in yourself.');
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
+  const [shops, setShops] = useState([]);
   const videoRef = useRef(null);
   const stopCam = useRef(null);
   async function startScan() {
@@ -164,7 +166,8 @@ function Add({ reload, say, done }) {
       <div className="row"><button onClick={startScan}>Scan barcode</button>
         <label style={{ flex: 1 }}><input type="file" accept="image/*" capture="environment" onChange={onPhoto} style={{ display: 'none' }} />
           <span className="ghost" style={{ display: 'block', textAlign: 'center', padding: 12, border: '1px solid var(--line)', borderRadius: 10, fontWeight: 600 }}>Photo of label</span></label></div>}
-    {busy && <p className="mute">Looking up prices…</p>}
+    {busy && <p className="mute">Looking up prices in the Danish shops…</p>}
+    {!busy && shops.length > 0 && <p className="mute" style={{ fontSize: '.8rem' }}>Shops checked: {shops.map((x) => `${x.shop} ${x.ok ? (x.count ? `✓${x.count}` : '–') : '✗'}`).join(' · ')}</p>}
     {existing && <div className="card"><b>{existing.name}</b> is already in stock ({existing.quantity}). Adding will increase the count.</div>}
     <div className="card" style={{ marginTop: 10 }}>
       <label className="mute">Barcode (type it if scanning fails)</label>
