@@ -112,27 +112,50 @@ function Add({ reload, say, done }) {
   }
 
   async function startScan() {
-    setScanning(true);
-    const { Html5Qrcode } = await import('html5-qrcode');
-    const s = new Html5Qrcode('reader'); scanner.current = s;
+    setErr(''); setScanning(true);
     try {
-      await s.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 160 } }, async (code) => {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser blocks the camera (needs https and a modern browser).');
+      // wait until the #reader element has actually been rendered
+      for (let i = 0; i < 20 && !document.getElementById('reader'); i++) await new Promise((r) => setTimeout(r, 50));
+      const { Html5Qrcode, Html5QrcodeSupportedFormats: F } = await import('html5-qrcode');
+      const s = new Html5Qrcode('reader', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.QR_CODE], useBarCodeDetectorIfSupported: true, verbose: false });
+      scanner.current = s;
+      let handled = false;
+      await s.start({ facingMode: 'environment' }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) }, async (code) => {
+        if (handled) return; handled = true;
         await s.stop().catch(() => {}); setScanning(false); lookup(code);
-      });
-    } catch { setScanning(false); setErr('Camera not available - allow camera access, or type the name.'); }
+      }, () => {});
+    } catch (e) {
+      setScanning(false);
+      const m = String(e?.message || e);
+      setErr(/denied|permission|NotAllowed/i.test(m) ? 'Camera access was blocked - allow the camera for this site in the browser settings, or type the barcode below.' : `Scanner problem: ${m}. You can type the barcode or name below instead.`);
+    }
+  }
+  async function scanFromPhoto(file) {
+    const { Html5Qrcode } = await import('html5-qrcode');
+    const holder = document.createElement('div'); holder.id = 'tmp-reader'; holder.style.display = 'none'; document.body.appendChild(holder);
+    try { const s = new Html5Qrcode('tmp-reader', { verbose: false }); const code = await s.scanFile(file, false); s.clear(); return code; }
+    catch { return null; } finally { holder.remove(); }
   }
   useEffect(() => () => { scanner.current?.isScanning && scanner.current.stop().catch(() => {}); }, []);
 
   async function onPhoto(e) {
-    const file = e.target.files?.[0]; if (!file) return;
+    const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
     setBusy(true); setErr('');
     try {
+      // 1) a clear barcode in the photo is the most reliable route
+      const code = await scanFromPhoto(file);
+      if (code) { await lookup(code); return; }
+      // 2) otherwise read the label with AI
       const image = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(file); });
       const small = await shrink(image);
       const r = await api('/api/lookup/label', { method: 'POST', body: { image: small } });
       setF((x) => ({ ...x, name: r.name || '', vintage: r.vintage && r.vintage !== 'null' ? r.vintage : '' }));
       await lookup(null, r.name);
-    } catch (e2) { setErr(e2.message); setBusy(false); }
+    } catch (e2) {
+      setErr(/ANTHROPIC_API_KEY/.test(e2.message) ? 'No barcode found in the photo, and label reading is not switched on yet. Type the wine name below, or photograph the barcode on the back.' : e2.message);
+      setBusy(false);
+    }
   }
 
   async function save() {
@@ -152,6 +175,9 @@ function Add({ reload, say, done }) {
     {busy && <p className="mute">Looking up prices…</p>}
     {existing && <div className="card"><b>{existing.name}</b> is already in stock ({existing.quantity}). Adding will increase the count.</div>}
     <div className="card" style={{ marginTop: 10 }}>
+      <label className="mute">Barcode (type it if scanning fails)</label>
+      <div className="row"><input inputMode="numeric" value={f.barcode} onChange={(e) => set('barcode', e.target.value.replace(/\D/g, ''))} placeholder="e.g. 3760..." />
+        <button className="ghost" style={{ flex: '0 0 auto' }} disabled={f.barcode.length < 8} onClick={() => lookup(f.barcode)}>Look up</button></div>
       <label className="mute">Name</label><input value={f.name} onChange={(e) => set('name', e.target.value)} onBlur={() => f.name && !f.reference_price && lookup(null, f.name)} />
       <div className="row"><div><label className="mute">Vintage</label><input value={f.vintage} onChange={(e) => set('vintage', e.target.value)} /></div>
         <div><label className="mute">Bottles</label><input type="number" min="1" value={f.quantity} onChange={(e) => set('quantity', e.target.value)} /></div></div>
