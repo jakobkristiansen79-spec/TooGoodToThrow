@@ -5,7 +5,7 @@ export default function Login() {
   async function go(e) {
     e.preventDefault();
     const r = await fetch('/api/auth/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
-    if (r.ok) location.href = '/'; else setErr('Wrong password');
+    if (r.ok) location.href = '/'; else setErr(r.status === 401 ? 'Wrong password' : 'Server problem - the database may not be connected yet.');
   }
   return (<main><h1>Wine Cellar</h1><form onSubmit={go} className="card">
     <label className="mute">Owner password</label>
