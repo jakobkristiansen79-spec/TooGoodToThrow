@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 
 const api = async (url, opts = {}) => {
   const r = await fetch(url, { ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
@@ -46,18 +46,19 @@ export default function App() {
 }
 
 const thumb = (w) => w.image_url || (w.has_label ? `/api/wines/${w.id}/label` : null);
-const Thumb = ({ w }) => thumb(w) ? <img src={thumb(w)} alt="" style={{ width: 44, height: 56, objectFit: 'contain', borderRadius: 6, background: '#fff1', flex: 'none' }} /> : null;
+const Thumb = ({ w, big }) => thumb(w) ? <img src={thumb(w)} alt="" style={{ width: big ? 110 : 44, height: big ? 140 : 56, objectFit: 'contain', borderRadius: 6, background: '#fff1', flex: 'none' }} /> : null;
 
 function NeedsPrice({ w, reload, say }) {
   const [price, setPrice] = useState(''); const [name, setName] = useState(w.name_pending ? '' : w.name); const [qty, setQty] = useState(w.quantity); const [err, setErr] = useState('');
   const save = async () => { setErr(''); try { await api(`/api/wines/${w.id}`, { method: 'PATCH', body: { reference_price: price, quantity: qty, ...(name ? { name } : {}) } }); say('Saved'); await reload(); } catch (e) { setErr(e.message); } };
   return (<div className="card">
-    <div className="row" style={{ alignItems: 'center' }}><Thumb w={w} />
-      <div style={{ flex: 1 }}><b>{w.name_pending ? 'Unidentified bottle' : w.name}</b>{w.vintage && <span className="mute"> {w.vintage}</span>}
+    <div className="row" style={{ alignItems: 'center' }}><Thumb w={w} big={w.name_pending} />
+      <div style={{ flex: 1 }}><b>{w.name_pending ? 'Not identified' : w.name}</b>{w.vintage && <span className="mute"> {w.vintage}</span>}
         <div className="mute">{w.lookup_note || 'No price found.'}{w.barcode ? ` · ${w.barcode}` : ''}</div></div></div>
     {w.name_pending && <><label className="mute">Name</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Producer, wine, vintage" /></>}
     <div className="row"><div><label className="mute">Shop price per bottle, kr</label><input type="number" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
       <div><label className="mute">Bottles in stock</label><input type="number" min="0" value={qty} onChange={(e) => setQty(e.target.value)} /></div></div>
+    {!w.name_pending && <a className="mute" target="_blank" rel="noreferrer" href={`https://www.google.dk/search?tbm=shop&q=${encodeURIComponent(`${w.name} ${w.vintage || ''}`.trim())}`}>Search this wine's price on Google Shopping ↗</a>}
     <div className="row"><button className="ghost" onClick={async () => { await api(`/api/wines/${w.id}/fill`, { method: 'POST' }); await reload(); }}>Try lookup again</button>
       <button disabled={!price || (w.name_pending && !name)} onClick={save}>Save</button></div>
     {err && <p className="err">{err}</p>}
@@ -67,12 +68,15 @@ function NeedsPrice({ w, reload, say }) {
 function Stock({ wines, reload, say }) {
   const [open, setOpen] = useState(null);
   const [filter, setFilter] = useState('');
-  const needs = wines.filter((w) => w.lookup_state === 'needs_price');
-  const list = wines.filter((w) => w.lookup_state !== 'needs_price' && w.name.toLowerCase().includes(filter.toLowerCase()));
+  // Bottles the app could not identify are NOT stock yet: they wait on a separate list (with their photo) until someone names them.
+  const unid = wines.filter((w) => w.name_pending && w.lookup_state === 'needs_price');
+  const needs = wines.filter((w) => !w.name_pending && w.lookup_state === 'needs_price');
+  const list = wines.filter((w) => !w.name_pending && w.lookup_state !== 'needs_price' && w.name.toLowerCase().includes(filter.toLowerCase()));
   return (<>
+    {unid.length > 0 && <><h2>To identify ({unid.length})</h2><p className="mute">Not in stock yet. Name the wine and add its price to move it into stock.</p>{unid.map((w) => <NeedsPrice key={w.id} w={w} reload={reload} say={say} />)}</>}
     {needs.length > 0 && <><h2>Needs price ({needs.length})</h2>{needs.map((w) => <NeedsPrice key={w.id} w={w} reload={reload} say={say} />)}<h2>Stock</h2></>}
     <input placeholder="Search stock" value={filter} onChange={(e) => setFilter(e.target.value)} />
-    {!list.length && !needs.length && <p className="mute">No wines yet. Use “Scan / add”.</p>}
+    {!list.length && !needs.length && !unid.length && <p className="mute">No wines yet. Use “Scan / add”.</p>}
     {list.map((w) => <div key={w.id} className="card">
       <div className="row sp" onClick={() => setOpen(open === w.id ? null : w.id)} style={{ cursor: 'pointer', alignItems: 'center' }}>
         <Thumb w={w} />
@@ -113,7 +117,6 @@ function WineActions({ w, reload, say, close }) {
 }
 
 function Add({ wines, reload }) {
-  const [scanning, setScanning] = useState(false);
   const [lastId, setLastId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -128,66 +131,47 @@ function Add({ wines, reload }) {
   }
   async function setQty(n) { if (n < 0 || !last) return; await api(`/api/wines/${last.id}`, { method: 'PATCH', body: { quantity: n } }); await reload(); }
 
-  const videoRef = useRef(null);
-  const stopCam = useRef(null);
-  async function startScan() {
-    setErr(''); setScanning(true);
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser blocks the camera (needs https and a modern browser).');
-      for (let i = 0; i < 20 && !videoRef.current; i++) await new Promise((r) => setTimeout(r, 50));
-      const { startCamera } = await import('@/lib/scan');
-      stopCam.current = await startCamera(videoRef.current, (code) => { stopCam.current = null; setScanning(false); capture({ barcode: code }); });
-    } catch (e) {
-      setScanning(false);
-      const msg = String(e?.message || e);
-      setErr(/denied|permission|NotAllowed/i.test(msg) ? 'Camera access was blocked - allow the camera for this site in the browser settings, or type the barcode below.' : `Scanner problem: ${msg}. You can type the barcode or name below instead.`);
-    }
-  }
-  function cancelScan() { stopCam.current?.(); stopCam.current = null; setScanning(false); }
-  useEffect(() => () => { stopCam.current?.(); }, []);
-
   async function onPhoto(e) {
     const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
     setBusy(true); setErr('');
     try {
-      const { decodeFile } = await import('@/lib/scan'); const code = await decodeFile(file).catch(() => null); // a clear barcode in the photo is most reliable
-      if (code) { await capture({ barcode: code }); return; }
       const image = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(file); });
-      await capture({ label_image: await shrink(image, 1000) });  // label is read on the server, after saving
+      await capture({ label_image: await shrink(image, 1000) });  // saved at once; the label is read (OCR) on the server afterwards
     } catch (e2) { setErr(e2.message); setBusy(false); }
   }
 
   const state = !last ? null : last.lookup_state === 'pending' ? 'Saved. Looking up the price in the background…'
-    : last.lookup_state === 'needs_price' ? 'Saved, but no price found - it is on the “Needs price” list in Stock.'
+    : last.lookup_state === 'needs_price' ? (last.name_pending ? 'Saved on the “To identify” list.' : 'Saved, but no price found - it is on the “Needs price” list in Stock.')
     : last.calc ? `Saved. Sell price ${kr(last.calc.price)} (shop ${kr(last.reference_price)}, ${last.reference_source || 'manual'})` : 'Saved.';
 
   return (<>
     <h2>Add wine to stock</h2>
-    {scanning ? <><div style={{ position: 'relative' }}><video ref={videoRef} style={{ width: '100%', borderRadius: 12, background: '#000' }} />
-        <div style={{ position: 'absolute', left: '8%', right: '8%', top: '35%', bottom: '35%', border: '2px solid #fff8', borderRadius: 8, pointerEvents: 'none' }} /></div>
-      <p className="mute">Hold the barcode flat in the frame, about 15-20 cm away. Tilt to avoid glare.</p>
-      <button className="ghost" style={{ width: '100%', marginTop: 4 }} onClick={cancelScan}>Cancel</button></> :
-      <div className="row"><button onClick={startScan} disabled={busy}>Scan barcode</button>
-        <label style={{ flex: 1 }}><input type="file" accept="image/*" capture="environment" onChange={onPhoto} style={{ display: 'none' }} />
-          <span className="ghost" style={{ display: 'block', textAlign: 'center', padding: 12, border: '1px solid var(--line)', borderRadius: 10, fontWeight: 600 }}>Photo of label</span></label></div>}
+    <label style={{ display: 'block' }}><input type="file" accept="image/*" capture="environment" onChange={onPhoto} style={{ display: 'none' }} />
+      <span style={{ display: 'block', textAlign: 'center', padding: 18, borderRadius: 12, fontWeight: 700, fontSize: '1.1rem', background: 'var(--accent, #7b1e3a)', color: '#fff' }}>Take photo of label</span></label>
+    <p className="mute">Photograph the front label. The wine is saved at once and read in the background.</p>
     {busy && <p className="mute">Saving…</p>}
     {err && <p className="err">{err}</p>}
     {last && <div className="card" style={{ marginTop: 10 }}>
       <div className="row" style={{ alignItems: 'center' }}><Thumb w={last} />
         <div style={{ flex: 1 }}><b>{last.name_pending ? 'Identifying the bottle…' : last.name}</b> {last.vintage && <span className="mute">{last.vintage}</span>}
           <div className={last.lookup_state === 'needs_price' ? 'err' : 'mute'}>{state}</div></div></div>
+      {last.name_pending && last.lookup_state === 'needs_price' && <div style={{ margin: '8px 0' }}>
+        <p className="err">Could not read this label. Take another photo (closer, less glare) - it waits on the “To identify” list (not counted as stock) until it is named.</p>
+        <label><input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; setBusy(true);
+          try { const img = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(f); });
+            await api(`/api/wines/${last.id}`, { method: 'PATCH', body: { label_image: await shrink(img, 1000) } }); await reload(); } catch (e2) { setErr(e2.message); } finally { setBusy(false); } }} />
+          <span style={{ display: 'block', textAlign: 'center', padding: 12, border: '1px solid var(--line)', borderRadius: 10, fontWeight: 600 }}>Take photo of label</span></label></div>}
       <label className="mute">How many bottles of this wine are in the cellar?</label>
       <div className="row" style={{ alignItems: 'center' }}>
         <button className="ghost" style={{ flex: 'none', width: 56 }} onClick={() => setQty(last.quantity - 1)}>−</button>
         <input type="number" min="0" value={last.quantity} onChange={(e) => setQty(Number(e.target.value))} style={{ textAlign: 'center', fontSize: '1.4rem' }} />
         <button className="ghost" style={{ flex: 'none', width: 56 }} onClick={() => setQty(last.quantity + 1)}>+</button></div>
-      <button style={{ width: '100%', marginTop: 8 }} onClick={startScan}>Scan next bottle</button>
+      <button className="ghost" style={{ width: '100%', marginTop: 8 }} onClick={() => setLastId(null)}>Done with this wine</button>
     </div>}
-    <details style={{ marginTop: 10 }}><summary className="mute">Type a barcode or name instead</summary>
+    <details style={{ marginTop: 10 }}><summary className="mute">Type the name instead</summary>
       <div className="card">
-        <label className="mute">Barcode</label><input inputMode="numeric" value={m.barcode} onChange={(e) => setM({ ...m, barcode: e.target.value.replace(/\D/g, '') })} placeholder="e.g. 3760..." />
-        <label className="mute">Or wine name</label><input value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} placeholder="Producer, wine, vintage" />
-        <button style={{ width: '100%', marginTop: 8 }} disabled={busy || (m.barcode.length < 8 && !m.name.trim())} onClick={async () => { if (await capture({ barcode: m.barcode, name: m.name })) setM({ barcode: '', name: '' }); }}>Save</button>
+        <label className="mute">Wine name</label><input value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} placeholder="Producer, wine, vintage" />
+        <button style={{ width: '100%', marginTop: 8 }} disabled={busy || !m.name.trim()} onClick={async () => { if (await capture({ name: m.name })) setM({ barcode: '', name: '' }); }}>Save</button>
       </div></details>
   </>);
 }
