@@ -9,7 +9,7 @@ export const maxDuration = 60;
 export async function POST(_req, { params }) {
   const { error } = await requireUser(); if (error) return error;
   const { id } = await params;
-  const r = await q("UPDATE wines SET lookup_state='pending', lookup_note=NULL WHERE id=$1 AND lookup_state<>'pending' RETURNING id", [id]);
+  const r = await q("UPDATE wines SET lookup_state='pending', lookup_note=NULL, updated_at=now() WHERE id=$1 AND lookup_state<>'pending' RETURNING id", [id]);
   if (r.length) after(() => fillWine(Number(id)));
   return Response.json({ ok: true });
 }

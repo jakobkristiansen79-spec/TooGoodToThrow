@@ -22,7 +22,7 @@ export async function POST(req) {
   if (!calc) return Response.json({ error: 'No price yet - add a reference price or claim price first.' }, { status: 422 });
   const unitPrice = price != null && price !== '' ? Number(price) : calc.price; // allow a manual override of the sale price
   // Atomic stock decrement: fails if there is not enough stock.
-  const upd = await q('UPDATE wines SET quantity=quantity-$1 WHERE id=$2 AND quantity >= $1 RETURNING quantity', [n, w.id]);
+  const upd = await q('UPDATE wines SET quantity=quantity-$1, updated_at=now() WHERE id=$2 AND quantity >= $1 RETURNING quantity', [n, w.id]);
   if (!upd.length) return Response.json({ error: `Only ${w.quantity} in stock.` }, { status: 409 });
   await q(`INSERT INTO sales(wine_id, wine_name, qty, unit_cost, unit_markup, unit_price, sold_by) VALUES($1,$2,$3,$4,$5,$6,$7)`,
     [w.id, w.name, n, calc.cost, Math.round((unitPrice - calc.cost) * 100) / 100, unitPrice, user.name]);

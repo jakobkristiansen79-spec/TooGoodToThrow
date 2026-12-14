@@ -34,9 +34,22 @@ export async function PATCH(req, { params }) {
   if (retry) next.lookup_state = 'pending';
   const r = (await q(
     `UPDATE wines SET name=$1, vintage=$2, quantity=$3, reference_price=$4, reference_source=$5, claim_price=$6, name_pending=$7, lookup_state=$8, label_image=$10,
-       lookup_note=CASE WHEN $8='done' THEN NULL ELSE lookup_note END WHERE id=$9 RETURNING ${COLS}`,
+       lookup_note=CASE WHEN $8='done' THEN NULL ELSE lookup_note END, updated_at=now() WHERE id=$9 RETURNING ${COLS}`,
     [next.name, next.vintage, next.quantity, next.reference_price, next.reference_source, next.claim_price, next.name_pending, next.lookup_state, id, next.label_image]))[0];
   if (retry) after(() => fillWine(r.id));
   const x = slim(r);
   return Response.json({ wine: { ...x, calc: priceFor(x, await loadSettings()) } });
+}
+
+// Delete a wine. Anyone with access may remove a bottle that has no price/name found yet (the "Needs price" / "To identify" lists);
+// removing a wine that is in stock is owner-only. Past sales are kept (they store the wine name), only the link to the wine is cleared.
+export async function DELETE(_req, { params }) {
+  const { error, user } = await requireUser(); if (error) return error;
+  const { id } = await params;
+  const w = (await q('SELECT id, lookup_state, name_pending FROM wines WHERE id=$1', [id]))[0];
+  if (!w) return Response.json({ error: 'not found' }, { status: 404 });
+  if (w.lookup_state !== 'needs_price' && user.role !== 'owner') return Response.json({ error: 'Only the owner can remove wines that are in stock.' }, { status: 403 });
+  await q('UPDATE sales SET wine_id=NULL WHERE wine_id=$1', [id]);
+  await q('DELETE FROM wines WHERE id=$1', [id]);
+  return Response.json({ ok: true });
 }

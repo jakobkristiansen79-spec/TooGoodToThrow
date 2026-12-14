@@ -33,7 +33,7 @@ export default function App() {
         <button className="ghost" style={{ flex: 'none' }} onClick={async () => { await api('/api/auth/logout', { method: 'POST' }); location.href = '/login'; }}>Log out</button>
       </div>
       {toast && <div className="card ok">{toast}</div>}
-      {tab === 'stock' && <Stock wines={wines} reload={reload} say={say} />}
+      {tab === 'stock' && <Stock wines={wines} reload={reload} say={say} owner={owner} />}
       {tab === 'add' && <Add wines={wines} reload={reload} />}
       {tab === 'sales' && <Sales />}
       {tab === 'settings' && owner && <Settings say={say} reload={reload} />}
@@ -45,6 +45,21 @@ export default function App() {
   </>);
 }
 
+const when = (d) => new Date(d).toLocaleString('da-DK', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const Dates = ({ w }) => <div className="mute" style={{ fontSize: '.78rem' }}>Added {when(w.created_at)}{w.updated_at && new Date(w.updated_at) - new Date(w.created_at) > 60000 ? ` · updated ${when(w.updated_at)}` : ''}</div>;
+const SORTS = [['name', 'Name A–Z'], ['added', 'Newest added'], ['updated', 'Recently updated'], ['oldest', 'Oldest added'], ['stock', 'Most bottles'], ['price', 'Highest sell price']];
+const sortWines = (list, by) => list.slice().sort((a, b) => ({
+  name: () => a.name.localeCompare(b.name, 'da'),
+  added: () => new Date(b.created_at) - new Date(a.created_at),
+  oldest: () => new Date(a.created_at) - new Date(b.created_at),
+  updated: () => new Date(b.updated_at) - new Date(a.updated_at),
+  stock: () => b.quantity - a.quantity,
+  price: () => (b.calc?.price ?? -1) - (a.calc?.price ?? -1),
+}[by]()));
+const removeWine = async (w, reload, say) => {
+  if (!confirm(`Remove “${w.name_pending ? 'this unidentified bottle' : w.name}” from the app? This cannot be undone.`)) return;
+  try { await api(`/api/wines/${w.id}`, { method: 'DELETE' }); say('Removed'); await reload(); } catch (e) { say(e.message); }
+};
 const thumb = (w) => w.image_url || (w.has_label ? `/api/wines/${w.id}/label` : null);
 const Thumb = ({ w, big }) => thumb(w) ? <img src={thumb(w)} alt="" style={{ width: big ? 110 : 44, height: big ? 140 : 56, objectFit: 'contain', borderRadius: 6, background: '#fff1', flex: 'none' }} /> : null;
 
@@ -71,42 +86,45 @@ function NeedsPrice({ w, reload, say }) {
   return (<div className="card">
     <div className="row" style={{ alignItems: 'center' }}><Thumb w={w} big={w.name_pending} />
       <div style={{ flex: 1 }}><b>{w.name_pending ? 'Not identified' : w.name}</b>{w.vintage && <span className="mute"> {w.vintage}</span>}
-        <div className="mute">{w.lookup_note || 'No price found.'}{w.barcode ? ` · ${w.barcode}` : ''}</div></div></div>
+        <div className="mute">{w.lookup_note || 'No price found.'}{w.barcode ? ` · ${w.barcode}` : ''}</div><Dates w={w} /></div></div>
     {w.name_pending && <><label className="mute">Name</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Producer, wine, vintage" /></>}
     <div className="row"><div><label className="mute">Shop price per bottle, kr</label><input type="number" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
       <div><label className="mute">Bottles in stock</label><input type="number" min="0" value={qty} onChange={(e) => setQty(e.target.value)} /></div></div>
     {!w.name_pending && <LookupLinks name={`${w.name} ${w.vintage || ''}`.trim()} />}
     <div className="row"><button className="ghost" onClick={async () => { await api(`/api/wines/${w.id}/fill`, { method: 'POST' }); await reload(); }}>Try lookup again</button>
       <button disabled={!price || (w.name_pending && !name)} onClick={save}>Save</button></div>
+    <button className="ghost" style={{ width: '100%', marginTop: 6, color: 'var(--bad)' }} onClick={() => removeWine(w, reload, say)}>Remove from list</button>
     {err && <p className="err">{err}</p>}
   </div>);
 }
 
-function Stock({ wines, reload, say }) {
+function Stock({ wines, reload, say, owner }) {
   const [open, setOpen] = useState(null);
   const [filter, setFilter] = useState('');
+  const [by, setBy] = useState('name');
   // Bottles the app could not identify are NOT stock yet: they wait on a separate list (with their photo) until someone names them.
-  const unid = wines.filter((w) => w.name_pending && w.lookup_state === 'needs_price');
-  const needs = wines.filter((w) => !w.name_pending && w.lookup_state === 'needs_price');
-  const list = wines.filter((w) => !w.name_pending && w.lookup_state !== 'needs_price' && w.name.toLowerCase().includes(filter.toLowerCase()));
+  const unid = sortWines(wines.filter((w) => w.name_pending && w.lookup_state === 'needs_price'), by);
+  const needs = sortWines(wines.filter((w) => !w.name_pending && w.lookup_state === 'needs_price'), by);
+  const list = sortWines(wines.filter((w) => !w.name_pending && w.lookup_state !== 'needs_price' && w.name.toLowerCase().includes(filter.toLowerCase())), by);
   return (<>
+    <div className="row"><input placeholder="Search stock" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <select value={by} onChange={(e) => setBy(e.target.value)} style={{ flex: 'none', width: 'auto' }} aria-label="Sort by">{SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
     {unid.length > 0 && <><h2>To identify ({unid.length})</h2><p className="mute">Not in stock yet. Name the wine and add its price to move it into stock.</p>{unid.map((w) => <NeedsPrice key={w.id} w={w} reload={reload} say={say} />)}</>}
     {needs.length > 0 && <><h2>Needs price ({needs.length})</h2>{needs.map((w) => <NeedsPrice key={w.id} w={w} reload={reload} say={say} />)}<h2>Stock</h2></>}
-    <input placeholder="Search stock" value={filter} onChange={(e) => setFilter(e.target.value)} />
     {!list.length && !needs.length && !unid.length && <p className="mute">No wines yet. Use “Scan / add”.</p>}
     {list.map((w) => <div key={w.id} className="card">
       <div className="row sp" onClick={() => setOpen(open === w.id ? null : w.id)} style={{ cursor: 'pointer', alignItems: 'center' }}>
         <Thumb w={w} />
         <div style={{ flex: 1 }}><b>{w.name}</b> {w.vintage && <span className="mute">{w.vintage}</span>}
-          <div className="mute">{w.quantity} in stock · {w.lookup_state === 'pending' ? 'looking up price…' : w.calc ? `sell ${kr(w.calc.price)}` : 'no price yet'}</div></div>
+          <div className="mute">{w.quantity} in stock · {w.lookup_state === 'pending' ? 'looking up price…' : w.calc ? `sell ${kr(w.calc.price)}` : 'no price yet'}</div><Dates w={w} /></div>
         <span className="big" style={{ flex: 'none' }}>{w.quantity}</span>
       </div>
-      {open === w.id && <WineActions w={w} reload={reload} say={say} close={() => setOpen(null)} />}
+      {open === w.id && <WineActions w={w} reload={reload} say={say} close={() => setOpen(null)} owner={owner} />}
     </div>)}
   </>);
 }
 
-function WineActions({ w, reload, say, close }) {
+function WineActions({ w, reload, say, close, owner }) {
   const [qty, setQty] = useState(1);
   const [price, setPrice] = useState(w.calc?.price ?? '');
   const [claim, setClaim] = useState(w.claim_price ?? '');
@@ -129,6 +147,7 @@ function WineActions({ w, reload, say, close }) {
       <button className="ghost" onClick={() => go(async () => { await api(`/api/wines/${w.id}`, { method: 'PATCH', body: { reference_price: ref, claim_price: claim } }); say('Prices saved'); })}>Save prices</button>
       <button className="ghost" onClick={() => go(async () => { const n = prompt('Correct stock count', w.quantity); if (n != null) await api(`/api/wines/${w.id}`, { method: 'PATCH', body: { quantity: n } }); })}>Fix stock</button>
     </div>
+    {owner && <button className="ghost" style={{ width: '100%', marginTop: 6, color: 'var(--bad)' }} onClick={async () => { await removeWine(w, reload, say); }}>Remove this wine</button>}
     {err && <p className="err">{err}</p>}
   </div>);
 }

@@ -31,7 +31,7 @@ export async function POST(req) {
   if (barcode) {
     const ex = (await q(`SELECT ${COLS} FROM wines WHERE barcode=$1 LIMIT 1`, [barcode]))[0];
     if (ex) {
-      const r = (await q(`UPDATE wines SET quantity=quantity+$1 WHERE id=$2 RETURNING ${COLS}`, [qty, ex.id]))[0];
+      const r = (await q(`UPDATE wines SET quantity=quantity+$1, updated_at=now() WHERE id=$2 RETURNING ${COLS}`, [qty, ex.id]))[0];
       return Response.json({ wine: withPrice(r, s), merged: true });
     }
   }
