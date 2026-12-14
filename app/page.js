@@ -48,6 +48,15 @@ export default function App() {
 const thumb = (w) => w.image_url || (w.has_label ? `/api/wines/${w.id}/label` : null);
 const Thumb = ({ w, big }) => thumb(w) ? <img src={thumb(w)} alt="" style={{ width: big ? 110 : 44, height: big ? 140 : 56, objectFit: 'contain', borderRadius: 6, background: '#fff1', flex: 'none' }} /> : null;
 
+function LookupLinks({ name }) {
+  const e = encodeURIComponent(name);
+  const links = [['Google Shopping', `https://www.google.dk/search?tbm=shop&q=${e}`], ['Den Sidste Flaske', `https://densidsteflaske.dk/search?q=${e}`],
+    ['Theis Vine', `https://www.theis-vine.dk/search?q=${e}`], ['Laudrup Vin', `https://laudrup.dk/search?q=${e}`],
+    ['Philipsen', `https://philipsonwine.com/Default.aspx?ID=6301&Search=${e}`], ['Jysk Vin', `https://www.jyskvin.dk/index.php?route=product/search&search=${e}`],
+    ['Wine-Searcher', `https://www.wine-searcher.com/find/${encodeURIComponent(name.toLowerCase().replace(/\s+/g, '+'))}/-/denmark`]];
+  return <p className="mute" style={{ lineHeight: 2 }}>Look up price: {links.map(([l, u]) => <a key={l} href={u} target="_blank" rel="noreferrer" className="tag" style={{ marginRight: 6, textDecoration: 'none' }}>{l} ↗</a>)}</p>;
+}
+
 function NeedsPrice({ w, reload, say }) {
   const [price, setPrice] = useState(''); const [name, setName] = useState(w.name_pending ? '' : w.name); const [qty, setQty] = useState(w.quantity); const [err, setErr] = useState('');
   const save = async () => { setErr(''); try { await api(`/api/wines/${w.id}`, { method: 'PATCH', body: { reference_price: price, quantity: qty, ...(name ? { name } : {}) } }); say('Saved'); await reload(); } catch (e) { setErr(e.message); } };
@@ -58,7 +67,7 @@ function NeedsPrice({ w, reload, say }) {
     {w.name_pending && <><label className="mute">Name</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Producer, wine, vintage" /></>}
     <div className="row"><div><label className="mute">Shop price per bottle, kr</label><input type="number" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
       <div><label className="mute">Bottles in stock</label><input type="number" min="0" value={qty} onChange={(e) => setQty(e.target.value)} /></div></div>
-    {!w.name_pending && <a className="mute" target="_blank" rel="noreferrer" href={`https://www.google.dk/search?tbm=shop&q=${encodeURIComponent(`${w.name} ${w.vintage || ''}`.trim())}`}>Search this wine's price on Google Shopping ↗</a>}
+    {!w.name_pending && <LookupLinks name={`${w.name} ${w.vintage || ''}`.trim()} />}
     <div className="row"><button className="ghost" onClick={async () => { await api(`/api/wines/${w.id}/fill`, { method: 'POST' }); await reload(); }}>Try lookup again</button>
       <button disabled={!price || (w.name_pending && !name)} onClick={save}>Save</button></div>
     {err && <p className="err">{err}</p>}
