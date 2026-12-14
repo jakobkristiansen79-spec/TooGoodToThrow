@@ -12,7 +12,7 @@ const kr = (n) => (n == null ? '–' : `${Math.round(Number(n)).toLocaleString('
 
 export default function App() {
   const [me, setMe] = useState(null);
-  const [tab, setTab] = useState('stock');
+  const [tab, setTab] = useState('add');
   const [wines, setWines] = useState([]);
   const [toast, setToast] = useState('');
   const reload = useCallback(async () => setWines((await api('/api/wines')).wines), []);
