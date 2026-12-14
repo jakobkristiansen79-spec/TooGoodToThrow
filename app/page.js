@@ -102,13 +102,19 @@ function Stock({ wines, reload, say, owner }) {
   const [open, setOpen] = useState(null);
   const [filter, setFilter] = useState('');
   const [by, setBy] = useState('name');
+  const [show, setShow] = useState('all'); // 'all' | 'missing' (only wines without a price)
   // Bottles the app could not identify are NOT stock yet: they wait on a separate list (with their photo) until someone names them.
   const unid = sortWines(wines.filter((w) => w.name_pending && w.lookup_state === 'needs_price'), by);
   const needs = sortWines(wines.filter((w) => !w.name_pending && w.lookup_state === 'needs_price'), by);
-  const list = sortWines(wines.filter((w) => !w.name_pending && w.lookup_state !== 'needs_price' && w.name.toLowerCase().includes(filter.toLowerCase())), by);
+  const list = sortWines(wines.filter((w) => !w.name_pending && w.lookup_state !== 'needs_price' && w.name.toLowerCase().includes(filter.toLowerCase())
+    && (show === 'all' || (!w.calc && w.lookup_state !== 'pending'))), by);
   return (<>
     <div className="row"><input placeholder="Search stock" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <select value={by} onChange={(e) => setBy(e.target.value)} style={{ flex: 'none', width: 'auto' }} aria-label="Sort by">{SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
+    <div className="row" style={{ marginBottom: 6 }}>
+      <button className={show === 'all' ? '' : 'ghost'} onClick={() => setShow('all')}>All wines</button>
+      <button className={show === 'missing' ? '' : 'ghost'} onClick={() => setShow('missing')}>Missing price only ({unid.length + needs.length + wines.filter((w) => !w.name_pending && w.lookup_state === 'done' && !w.calc).length})</button></div>
+    {show === 'missing' && !unid.length && !needs.length && !list.length && <p className="mute">Nothing is missing a price.</p>}
     {unid.length > 0 && <><h2>To identify ({unid.length})</h2><p className="mute">Not in stock yet. Name the wine and add its price to move it into stock.</p>{unid.map((w) => <NeedsPrice key={w.id} w={w} reload={reload} say={say} />)}</>}
     {needs.length > 0 && <><h2>Needs price ({needs.length})</h2>{needs.map((w) => <NeedsPrice key={w.id} w={w} reload={reload} say={say} />)}<h2>Stock</h2></>}
     {!list.length && !needs.length && !unid.length && <p className="mute">No wines yet. Use “Scan / add”.</p>}
