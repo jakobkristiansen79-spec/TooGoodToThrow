@@ -48,13 +48,21 @@ export default function App() {
 const thumb = (w) => w.image_url || (w.has_label ? `/api/wines/${w.id}/label` : null);
 const Thumb = ({ w, big }) => thumb(w) ? <img src={thumb(w)} alt="" style={{ width: big ? 110 : 44, height: big ? 140 : 56, objectFit: 'contain', borderRadius: 6, background: '#fff1', flex: 'none' }} /> : null;
 
+// Every link copies the wine name to the clipboard first, then opens the shop. Shops with a known search address open
+// with the name already searched; the others (Philipsen, Supervin) open the shop so the name can just be pasted into its search field.
 function LookupLinks({ name }) {
   const e = encodeURIComponent(name);
   const links = [['Google Shopping', `https://www.google.dk/search?tbm=shop&q=${e}`], ['Den Sidste Flaske', `https://densidsteflaske.dk/search?q=${e}`],
     ['Theis Vine', `https://www.theis-vine.dk/search?q=${e}`], ['Laudrup Vin', `https://laudrup.dk/search?q=${e}`],
-    ['Philipsen', `https://philipsonwine.com/Default.aspx?ID=6301&Search=${e}`], ['Jysk Vin', `https://www.jyskvin.dk/index.php?route=product/search&search=${e}`],
-    ['Wine-Searcher', `https://www.wine-searcher.com/find/${encodeURIComponent(name.toLowerCase().replace(/\s+/g, '+'))}/-/denmark`]];
-  return <p className="mute" style={{ lineHeight: 2 }}>Look up price: {links.map(([l, u]) => <a key={l} href={u} target="_blank" rel="noreferrer" className="tag" style={{ marginRight: 6, textDecoration: 'none' }}>{l} ↗</a>)}</p>;
+    ['Jysk Vin', `https://www.jyskvin.dk/index.php?route=product/search&search=${e}`], ['Philipsen Wine', 'https://philipsonwine.com'],
+    ['Supervin', 'https://www.supervin.dk'], ['Wine-Searcher', `https://www.wine-searcher.com/find/${encodeURIComponent(name.toLowerCase().replace(/\s+/g, '+'))}/-/denmark`]];
+  const copy = () => { try { navigator.clipboard?.writeText(name); } catch {} };
+  return (<div style={{ margin: '6px 0' }}>
+    <div className="row" style={{ alignItems: 'center' }}><b style={{ flex: 1 }}>{name}</b>
+      <button className="ghost" style={{ flex: 'none' }} onClick={copy}>Copy name</button></div>
+    <p className="mute" style={{ lineHeight: 2.2, margin: '4px 0' }}>Tap a shop (the name is copied for you; paste it into the shop's search if it does not fill in by itself):<br />
+      {links.map(([l, u]) => <a key={l} href={u} target="_blank" rel="noreferrer" onClick={copy} className="tag" style={{ marginRight: 6, padding: '6px 10px', textDecoration: 'none' }}>{l} ↗</a>)}</p>
+  </div>);
 }
 
 function NeedsPrice({ w, reload, say }) {
