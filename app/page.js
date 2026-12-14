@@ -18,6 +18,10 @@ export default function App() {
   const reload = useCallback(async () => setWines((await api('/api/wines')).wines), []);
 
   useEffect(() => { api('/api/auth/me').then(async (j) => { if (!j.user) location.href = '/login'; else { setMe(j.user); reload(); } }); }, [reload]);
+  useEffect(() => {
+    if (!wines.some((w) => w.lookup_state === 'pending')) return;
+    const t = setTimeout(reload, 4000); return () => clearTimeout(t);
+  }, [wines, reload]);
   const say = (m) => { setToast(m); setTimeout(() => setToast(''), 3500); };
   if (!me) return <main className="mute">Loading…</main>;
   const owner = me.role === 'owner';
@@ -30,7 +34,7 @@ export default function App() {
       </div>
       {toast && <div className="card ok">{toast}</div>}
       {tab === 'stock' && <Stock wines={wines} reload={reload} say={say} />}
-      {tab === 'add' && <Add reload={reload} say={say} done={() => setTab('stock')} />}
+      {tab === 'add' && <Add wines={wines} reload={reload} />}
       {tab === 'sales' && <Sales />}
       {tab === 'settings' && owner && <Settings say={say} reload={reload} />}
     </main>
@@ -41,17 +45,39 @@ export default function App() {
   </>);
 }
 
+const thumb = (w) => w.image_url || (w.has_label ? `/api/wines/${w.id}/label` : null);
+const Thumb = ({ w }) => thumb(w) ? <img src={thumb(w)} alt="" style={{ width: 44, height: 56, objectFit: 'contain', borderRadius: 6, background: '#fff1', flex: 'none' }} /> : null;
+
+function NeedsPrice({ w, reload, say }) {
+  const [price, setPrice] = useState(''); const [name, setName] = useState(w.name_pending ? '' : w.name); const [qty, setQty] = useState(w.quantity); const [err, setErr] = useState('');
+  const save = async () => { setErr(''); try { await api(`/api/wines/${w.id}`, { method: 'PATCH', body: { reference_price: price, quantity: qty, ...(name ? { name } : {}) } }); say('Saved'); await reload(); } catch (e) { setErr(e.message); } };
+  return (<div className="card">
+    <div className="row" style={{ alignItems: 'center' }}><Thumb w={w} />
+      <div style={{ flex: 1 }}><b>{w.name_pending ? 'Unidentified bottle' : w.name}</b>{w.vintage && <span className="mute"> {w.vintage}</span>}
+        <div className="mute">{w.lookup_note || 'No price found.'}{w.barcode ? ` · ${w.barcode}` : ''}</div></div></div>
+    {w.name_pending && <><label className="mute">Name</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Producer, wine, vintage" /></>}
+    <div className="row"><div><label className="mute">Shop price per bottle, kr</label><input type="number" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
+      <div><label className="mute">Bottles in stock</label><input type="number" min="0" value={qty} onChange={(e) => setQty(e.target.value)} /></div></div>
+    <div className="row"><button className="ghost" onClick={async () => { await api(`/api/wines/${w.id}/fill`, { method: 'POST' }); await reload(); }}>Try lookup again</button>
+      <button disabled={!price || (w.name_pending && !name)} onClick={save}>Save</button></div>
+    {err && <p className="err">{err}</p>}
+  </div>);
+}
+
 function Stock({ wines, reload, say }) {
   const [open, setOpen] = useState(null);
   const [filter, setFilter] = useState('');
-  const list = wines.filter((w) => w.name.toLowerCase().includes(filter.toLowerCase()));
+  const needs = wines.filter((w) => w.lookup_state === 'needs_price');
+  const list = wines.filter((w) => w.lookup_state !== 'needs_price' && w.name.toLowerCase().includes(filter.toLowerCase()));
   return (<>
+    {needs.length > 0 && <><h2>Needs price ({needs.length})</h2>{needs.map((w) => <NeedsPrice key={w.id} w={w} reload={reload} say={say} />)}<h2>Stock</h2></>}
     <input placeholder="Search stock" value={filter} onChange={(e) => setFilter(e.target.value)} />
-    {!list.length && <p className="mute">No wines yet. Use “Scan / add”.</p>}
+    {!list.length && !needs.length && <p className="mute">No wines yet. Use “Scan / add”.</p>}
     {list.map((w) => <div key={w.id} className="card">
-      <div className="row sp" onClick={() => setOpen(open === w.id ? null : w.id)} style={{ cursor: 'pointer' }}>
-        <div><b>{w.name}</b> {w.vintage && <span className="mute">{w.vintage}</span>}
-          <div className="mute">{w.quantity} in stock · {w.calc ? `sell ${kr(w.calc.price)}` : 'no price yet'}</div></div>
+      <div className="row sp" onClick={() => setOpen(open === w.id ? null : w.id)} style={{ cursor: 'pointer', alignItems: 'center' }}>
+        <Thumb w={w} />
+        <div style={{ flex: 1 }}><b>{w.name}</b> {w.vintage && <span className="mute">{w.vintage}</span>}
+          <div className="mute">{w.quantity} in stock · {w.lookup_state === 'pending' ? 'looking up price…' : w.calc ? `sell ${kr(w.calc.price)}` : 'no price yet'}</div></div>
         <span className="big" style={{ flex: 'none' }}>{w.quantity}</span>
       </div>
       {open === w.id && <WineActions w={w} reload={reload} say={say} close={() => setOpen(null)} />}
@@ -86,32 +112,22 @@ function WineActions({ w, reload, say, close }) {
   </div>);
 }
 
-function Add({ reload, say, done }) {
+function Add({ wines, reload }) {
   const [scanning, setScanning] = useState(false);
-  const [f, setF] = useState({ barcode: '', name: '', vintage: '', reference_price: '', reference_source: '', quantity: 1 });
-  const [hits, setHits] = useState([]);
-  const [existing, setExisting] = useState(null);
+  const [lastId, setLastId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+  const [m, setM] = useState({ barcode: '', name: '' });
+  const last = wines.find((w) => w.id === lastId);
 
-  async function lookup(barcode, q) {
+  // Saves at once with 1 bottle; name, price and photo are filled in by the server in the background.
+  async function capture(body) {
     setBusy(true); setErr('');
-    try {
-      if (barcode) {
-        const ex = (await api(`/api/wines?barcode=${encodeURIComponent(barcode)}`)).wines[0];
-        if (ex) { setExisting(ex); setF((x) => ({ ...x, barcode, name: ex.name })); return; }
-      }
-      const r = await api(`/api/lookup?${barcode ? `barcode=${encodeURIComponent(barcode)}` : `q=${encodeURIComponent(q)}`}`);
-      setHits(r.hits || []);
-      setF((x) => ({ ...x, barcode: barcode || x.barcode, name: r.name || x.name,
-        reference_price: r.reference?.price ?? x.reference_price, reference_source: r.reference ? `${r.reference.shop}${r.reference.onSale ? ' (sale price!)' : ''}` : x.reference_source }));
-      setShops(r.shops || []);
-      if (!r.reference) setErr(r.note || 'No shop price found - type one in yourself.');
-    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    try { const r = await api('/api/wines', { method: 'POST', body: { quantity: 1, ...body } }); setLastId(r.wine.id); await reload(); return true; }
+    catch (e) { setErr(e.message); return false; } finally { setBusy(false); }
   }
+  async function setQty(n) { if (n < 0 || !last) return; await api(`/api/wines/${last.id}`, { method: 'PATCH', body: { quantity: n } }); await reload(); }
 
-  const [shops, setShops] = useState([]);
   const videoRef = useRef(null);
   const stopCam = useRef(null);
   async function startScan() {
@@ -120,11 +136,11 @@ function Add({ reload, say, done }) {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser blocks the camera (needs https and a modern browser).');
       for (let i = 0; i < 20 && !videoRef.current; i++) await new Promise((r) => setTimeout(r, 50));
       const { startCamera } = await import('@/lib/scan');
-      stopCam.current = await startCamera(videoRef.current, (code) => { stopCam.current = null; setScanning(false); lookup(code); });
+      stopCam.current = await startCamera(videoRef.current, (code) => { stopCam.current = null; setScanning(false); capture({ barcode: code }); });
     } catch (e) {
       setScanning(false);
-      const m = String(e?.message || e);
-      setErr(/denied|permission|NotAllowed/i.test(m) ? 'Camera access was blocked - allow the camera for this site in the browser settings, or type the barcode below.' : `Scanner problem: ${m}. You can type the barcode or name below instead.`);
+      const msg = String(e?.message || e);
+      setErr(/denied|permission|NotAllowed/i.test(msg) ? 'Camera access was blocked - allow the camera for this site in the browser settings, or type the barcode below.' : `Scanner problem: ${msg}. You can type the barcode or name below instead.`);
     }
   }
   function cancelScan() { stopCam.current?.(); stopCam.current = null; setScanning(false); }
@@ -134,28 +150,16 @@ function Add({ reload, say, done }) {
     const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
     setBusy(true); setErr('');
     try {
-      // 1) a clear barcode in the photo is the most reliable route
-      const { decodeFile } = await import('@/lib/scan'); const code = await decodeFile(file).catch(() => null);
-      if (code) { await lookup(code); return; }
-      // 2) otherwise read the label with AI
+      const { decodeFile } = await import('@/lib/scan'); const code = await decodeFile(file).catch(() => null); // a clear barcode in the photo is most reliable
+      if (code) { await capture({ barcode: code }); return; }
       const image = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(file); });
-      const small = await shrink(image);
-      const r = await api('/api/lookup/label', { method: 'POST', body: { image: small } });
-      setF((x) => ({ ...x, name: r.name || '', vintage: r.vintage && r.vintage !== 'null' ? r.vintage : '' }));
-      await lookup(null, r.name);
-    } catch (e2) {
-      setErr(/ANTHROPIC_API_KEY/.test(e2.message) ? 'No barcode found in the photo, and label reading is not switched on yet. Type the wine name below, or photograph the barcode on the back.' : e2.message);
-      setBusy(false);
-    }
+      await capture({ label_image: await shrink(image, 1000) });  // label is read on the server, after saving
+    } catch (e2) { setErr(e2.message); setBusy(false); }
   }
 
-  async function save() {
-    setErr('');
-    try {
-      await api('/api/wines', { method: 'POST', body: { ...f } });
-      say(`Added ${f.quantity} × ${f.name}`); await reload(); done();
-    } catch (e) { setErr(e.message); }
-  }
+  const state = !last ? null : last.lookup_state === 'pending' ? 'Saved. Looking up the price in the background…'
+    : last.lookup_state === 'needs_price' ? 'Saved, but no price found - it is on the “Needs price” list in Stock.'
+    : last.calc ? `Saved. Sell price ${kr(last.calc.price)} (shop ${kr(last.reference_price)}, ${last.reference_source || 'manual'})` : 'Saved.';
 
   return (<>
     <h2>Add wine to stock</h2>
@@ -163,25 +167,28 @@ function Add({ reload, say, done }) {
         <div style={{ position: 'absolute', left: '8%', right: '8%', top: '35%', bottom: '35%', border: '2px solid #fff8', borderRadius: 8, pointerEvents: 'none' }} /></div>
       <p className="mute">Hold the barcode flat in the frame, about 15-20 cm away. Tilt to avoid glare.</p>
       <button className="ghost" style={{ width: '100%', marginTop: 4 }} onClick={cancelScan}>Cancel</button></> :
-      <div className="row"><button onClick={startScan}>Scan barcode</button>
+      <div className="row"><button onClick={startScan} disabled={busy}>Scan barcode</button>
         <label style={{ flex: 1 }}><input type="file" accept="image/*" capture="environment" onChange={onPhoto} style={{ display: 'none' }} />
           <span className="ghost" style={{ display: 'block', textAlign: 'center', padding: 12, border: '1px solid var(--line)', borderRadius: 10, fontWeight: 600 }}>Photo of label</span></label></div>}
-    {busy && <p className="mute">Looking up prices in the Danish shops…</p>}
-    {!busy && shops.length > 0 && <p className="mute" style={{ fontSize: '.8rem' }}>Shops checked: {shops.map((x) => `${x.shop} ${x.ok ? (x.count ? `✓${x.count}` : '–') : '✗'}`).join(' · ')}</p>}
-    {existing && <div className="card"><b>{existing.name}</b> is already in stock ({existing.quantity}). Adding will increase the count.</div>}
-    <div className="card" style={{ marginTop: 10 }}>
-      <label className="mute">Barcode (type it if scanning fails)</label>
-      <div className="row"><input inputMode="numeric" value={f.barcode} onChange={(e) => set('barcode', e.target.value.replace(/\D/g, ''))} placeholder="e.g. 3760..." />
-        <button className="ghost" style={{ flex: '0 0 auto' }} disabled={f.barcode.length < 8} onClick={() => lookup(f.barcode)}>Look up</button></div>
-      <label className="mute">Name</label><input value={f.name} onChange={(e) => set('name', e.target.value)} onBlur={() => f.name && !f.reference_price && lookup(null, f.name)} />
-      <div className="row"><div><label className="mute">Vintage</label><input value={f.vintage} onChange={(e) => set('vintage', e.target.value)} /></div>
-        <div><label className="mute">Bottles</label><input type="number" min="1" value={f.quantity} onChange={(e) => set('quantity', e.target.value)} /></div></div>
-      <label className="mute">Shop price per bottle, kr {f.reference_source && <span className="tag">{f.reference_source}</span>}</label>
-      <input type="number" value={f.reference_price} onChange={(e) => { set('reference_price', e.target.value); set('reference_source', 'manual'); }} />
-      {hits.length > 0 && <p className="mute">Other matches: {hits.slice(0, 4).map((h, i) => <button key={i} className="ghost" style={{ margin: 2, padding: '4px 8px', fontSize: '.8rem' }} onClick={() => setF((x) => ({ ...x, reference_price: h.price, reference_source: h.shop }))}>{h.shop} {kr(h.price)}</button>)}</p>}
-      {err && <p className="err">{err}</p>}
-      <button style={{ width: '100%', marginTop: 8 }} disabled={!f.name} onClick={save}>{existing ? 'Add to existing stock' : 'Save to stock'}</button>
-    </div>
+    {busy && <p className="mute">Saving…</p>}
+    {err && <p className="err">{err}</p>}
+    {last && <div className="card" style={{ marginTop: 10 }}>
+      <div className="row" style={{ alignItems: 'center' }}><Thumb w={last} />
+        <div style={{ flex: 1 }}><b>{last.name_pending ? 'Identifying the bottle…' : last.name}</b> {last.vintage && <span className="mute">{last.vintage}</span>}
+          <div className={last.lookup_state === 'needs_price' ? 'err' : 'mute'}>{state}</div></div></div>
+      <label className="mute">How many bottles of this wine are in the cellar?</label>
+      <div className="row" style={{ alignItems: 'center' }}>
+        <button className="ghost" style={{ flex: 'none', width: 56 }} onClick={() => setQty(last.quantity - 1)}>−</button>
+        <input type="number" min="0" value={last.quantity} onChange={(e) => setQty(Number(e.target.value))} style={{ textAlign: 'center', fontSize: '1.4rem' }} />
+        <button className="ghost" style={{ flex: 'none', width: 56 }} onClick={() => setQty(last.quantity + 1)}>+</button></div>
+      <button style={{ width: '100%', marginTop: 8 }} onClick={startScan}>Scan next bottle</button>
+    </div>}
+    <details style={{ marginTop: 10 }}><summary className="mute">Type a barcode or name instead</summary>
+      <div className="card">
+        <label className="mute">Barcode</label><input inputMode="numeric" value={m.barcode} onChange={(e) => setM({ ...m, barcode: e.target.value.replace(/\D/g, '') })} placeholder="e.g. 3760..." />
+        <label className="mute">Or wine name</label><input value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} placeholder="Producer, wine, vintage" />
+        <button style={{ width: '100%', marginTop: 8 }} disabled={busy || (m.barcode.length < 8 && !m.name.trim())} onClick={async () => { if (await capture({ barcode: m.barcode, name: m.name })) setM({ barcode: '', name: '' }); }}>Save</button>
+      </div></details>
   </>);
 }
 
