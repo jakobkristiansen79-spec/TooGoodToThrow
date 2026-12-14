@@ -64,12 +64,12 @@ const thumb = (w) => w.image_url || (w.has_label ? `/api/wines/${w.id}/label` : 
 const Thumb = ({ w, big }) => thumb(w) ? <img src={thumb(w)} alt="" style={{ width: big ? 110 : 44, height: big ? 140 : 56, objectFit: 'contain', borderRadius: 6, background: '#fff1', flex: 'none' }} /> : null;
 
 // Every link copies the wine name to the clipboard first, then opens the shop. Shops with a known search address open
-// with the name already searched; the others (Philipsen, Supervin) open the shop so the name can just be pasted into its search field.
+// with the name already searched; the others (Philipson, Supervin) open the shop so the name can just be pasted into its search field.
 function LookupLinks({ name }) {
   const e = encodeURIComponent(name);
   const links = [['Google Shopping', `https://www.google.dk/search?tbm=shop&q=${e}`], ['Den Sidste Flaske', `https://densidsteflaske.dk/search?q=${e}`],
     ['Theis Vine', `https://www.theis-vine.dk/search?q=${e}`], ['Laudrup Vin', `https://laudrup.dk/search?q=${e}`],
-    ['Jysk Vin', `https://www.jyskvin.dk/index.php?route=product/search&search=${e}`], ['Philipsen Wine', 'https://philipsonwine.com'],
+    ['Jysk Vin', `https://www.jyskvin.dk/index.php?route=product/search&search=${e}`], ['Philipson Wine', 'https://philipsonwine.com'],
     ['Supervin', 'https://www.supervin.dk'], ['Wine-Searcher', `https://www.wine-searcher.com/find/${encodeURIComponent(name.toLowerCase().replace(/\s+/g, '+'))}/-/denmark`]];
   const copy = () => { try { navigator.clipboard?.writeText(name); } catch {} };
   return (<div style={{ margin: '6px 0' }}>
